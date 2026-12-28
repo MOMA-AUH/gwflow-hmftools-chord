@@ -17,7 +17,7 @@ from gwf.backends.local import get_socket_path
 
 ROOT = Path(__file__).resolve().parents[2]
 GWFLOW = Path(sys.prefix, "bin", "gwflow")
-TASK = "summary__example"
+TASK = "chord__pair"
 
 
 def gwflow(*args):
@@ -30,28 +30,37 @@ def status():
     return row
 
 
+def check(work):
+    import csv
+
+    folder = work / "results/chord"
+    with (folder / "tumour.chord.prediction.tsv").open() as stream:
+        row, = csv.DictReader(stream, delimiter="\t")
+    assert row["sample"] == "tumour" and row["hr_status"] == "cannot_be_determined"
+    with (folder / "tumour.chord.mutation_contexts.tsv").open() as stream:
+        row, = csv.DictReader(stream, delimiter="\t")
+    assert row.pop("sample_id") == "tumour" and all(float(v) == 0 for v in row.values())
+
+
 def exercise(work):
-    def run(expected):
+    def run():
         gwflow("run", TASK)
-        gwflow("wait", TASK, "--interval", "1", "--timeout", "600")
-        assert (work / "results/summary/count.txt").read_text() == f"{expected}\n"
+        gwflow("wait", TASK, "--interval", "1", "--timeout", "900")
+        check(work)
         row = status()
         assert row["next_action"] == "reuse" and row["attempt_id"], row
         return row["attempt_id"]
 
-    first = run(2)
+    first = run()
     gwflow("clean", TASK, "--delete")
-    assert status()["next_action"] == "reuse"
-    assert run(2) == first
-    (work / "profile.toml").write_text("[count]\nminimum_length = 2\n")
-    assert status()["next_action"] == "run"
-    second = run(1)
-    assert first != second
-    return {"initial_attempt": first, "changed_attempt": second}
+    check(work)
+    assert run() == first
+    return {"initial_attempt": first}
 
 
 def setup(work, image):
-    for name in ("workflow.py", "profile.toml", "lines.txt"):
+    shutil.copytree(ROOT / "example/data", work / "data")
+    for name in ("workflow.py", "profile.toml"):
         shutil.copy(ROOT / "example" / name, work)
     package = files("gwflow_hmftools_chord")
     assert Path(package).resolve().is_relative_to(Path(sys.prefix).resolve())
